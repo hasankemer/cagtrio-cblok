@@ -1,12 +1,3 @@
-İstediğiniz tüm yıl bazlı sıfırlama kuralları ve sürüm etiketi App.jsx dosyasına uygulandı.
-Yapılan Değişiklikler
- * Sıfırdan Yıl Bazlı Görünüm (selectedYear):
-   * Aidatlar, Ekstralar ve Harcamalar: Seçili yıl dışındaki eski yılların kayıtları özet kartlarında, listelerde ve kategori dağılımında görünmez; her yıl sıfırdan hesaplanır (sadece o yıla tanımlı devir bakiyesi eklenir).
-   * Temizlik & Asansör Kayıtları: cleaningLogs ve elevatorLogs artık seçili yıla (yearCleaningLogs, yearElevatorLogs) göre filtrelenir. Yeni yıla girildiğinde eski yılın temizlik ve asansör kayıtları görünmez; yıl seçiciden eski yıla geçerek görebilirsiniz.
-   * Ekstra Toplama Listesi: Eski yılın ekstra kalemleri (extraItems) yeni yılda listede ve özet toplamında kaybolur; silinmez, yalnızca ait olduğu yılda görünür.
- * Admin Girişinde Güncel Yıl & Yıl Geçişi: handleAdminLogin (ve handleResidentLogin) çalışınca selectedYear otomatik olarak içinde bulunulan yıla (new Date().getFullYear()) ayarlanır. Üst bardaki yıl seçiciden istediğiniz zaman diğer yıllara geçebilirsiniz.
- * Önceki Yıldan Devir: Mevcut Devir / Kasa Bakiyesi ve tek tuşla {selectedYear} Kasasını {nextYear}'e Devret butonu aynen korundu.
- * Sürüm Etiketi (v1.0.0): Ana sayfa üst başlığındaki Yönetim ve Bilgilendirme Paneli yazısının yanına v1.0.0 etiketi eklendi.
 import React, { useState, useEffect, useRef } from 'react';
 import { initializeApp } from 'firebase/app';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
