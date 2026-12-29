@@ -1,10 +1,12 @@
-Güncellenmiş App.jsx kodunu aşağıda hazırladım. Yıl bazlı ayrım, tek tuşla bir sonraki yılın devrine kasa aktarma butonu ve seçili yılın devir/kasa bakiyesini doğrudan değiştirme alanı eklendi.
-Eklenen / Değişen Başlıca Yerler
- * Yıl Bazlı Devir (previousYearBalances): 2026, 2027 gibi yıllara göre ayrı devir bakiyesi tutulur; eski previousYearBalance alanı gelirse normalizeData içinde geriye dönük uyumlu şekilde taşınır.
- * Yıl Bazlı Harcama ve Ekstra Hesapları: totalExpenses, expensesByCategory, extraItems ve extraPayments seçili yıla (selectedYear) göre filtrelenir.
- * Devir Aktarma Butonu: Ayarlar > Önceki Yıldan Devir kartında seçili yılın net kasasını (örneğin 2026 net kasasını) tek tuşla 2027 devrine aktaran buton yer alır.
- * Manuel Kasa / Devir Düzenleme: İsterseniz seçili yılın devir kutusuna doğrudan yeni bir tutar yazıp Devir Tutarını Kaydet ile kasayı elle değiştirebilirsiniz.
- * Yıl Seçici ve Footer: Sakin ve yönetici panellerinde seçili yıl özet kartlarla uyumlu çalışır; alt bilgi © {Math.max(2026, currentYear)} olarak güncellendi.
+İstediğiniz tüm yıl bazlı sıfırlama kuralları ve sürüm etiketi App.jsx dosyasına uygulandı.
+Yapılan Değişiklikler
+ * Sıfırdan Yıl Bazlı Görünüm (selectedYear):
+   * Aidatlar, Ekstralar ve Harcamalar: Seçili yıl dışındaki eski yılların kayıtları özet kartlarında, listelerde ve kategori dağılımında görünmez; her yıl sıfırdan hesaplanır (sadece o yıla tanımlı devir bakiyesi eklenir).
+   * Temizlik & Asansör Kayıtları: cleaningLogs ve elevatorLogs artık seçili yıla (yearCleaningLogs, yearElevatorLogs) göre filtrelenir. Yeni yıla girildiğinde eski yılın temizlik ve asansör kayıtları görünmez; yıl seçiciden eski yıla geçerek görebilirsiniz.
+   * Ekstra Toplama Listesi: Eski yılın ekstra kalemleri (extraItems) yeni yılda listede ve özet toplamında kaybolur; silinmez, yalnızca ait olduğu yılda görünür.
+ * Admin Girişinde Güncel Yıl & Yıl Geçişi: handleAdminLogin (ve handleResidentLogin) çalışınca selectedYear otomatik olarak içinde bulunulan yıla (new Date().getFullYear()) ayarlanır. Üst bardaki yıl seçiciden istediğiniz zaman diğer yıllara geçebilirsiniz.
+ * Önceki Yıldan Devir: Mevcut Devir / Kasa Bakiyesi ve tek tuşla {selectedYear} Kasasını {nextYear}'e Devret butonu aynen korundu.
+ * Sürüm Etiketi (v1.0.0): Ana sayfa üst başlığındaki Yönetim ve Bilgilendirme Paneli yazısının yanına v1.0.0 etiketi eklendi.
 import React, { useState, useEffect, useRef } from 'react';
 import { initializeApp } from 'firebase/app';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
@@ -301,7 +303,6 @@ export default function App() {
   const [adminPassInput, setAdminPassInput] = useState("");
   const [activeTab, setActiveTab] = useState("dashboard");
   const [selectedYear, setSelectedYear] = useState(currentYear);
-  const [showAllYearsExpenses, setShowAllYearsExpenses] = useState(false);
   const [managerAptInput, setManagerAptInput] = useState("");
   const [managerEffectiveDate, setManagerEffectiveDate] = useState(`${currentYear}-${String(new Date().getMonth() + 1).padStart(2, "0")}-01`);
 
@@ -358,9 +359,9 @@ export default function App() {
     const yearBalances = data.previousYearBalances || {};
     const val = yearBalances[String(selectedYear)] !== undefined
       ? yearBalances[String(selectedYear)]
-      : (Number(selectedYear) === currentYear ? (data.previousYearBalance ?? 0) : 0);
+      : 0;
     setPreviousYearBalanceInput(String(val));
-  }, [selectedYear, data.previousYearBalances, data.previousYearBalance, currentYear]);
+  }, [selectedYear, data.previousYearBalances]);
 
   useEffect(() => {
     const applyLoadedData = (loaded) => {
@@ -368,7 +369,7 @@ export default function App() {
       setData(loaded);
       dataRef.current = loaded;
       setDefaultFeeInput(String(loaded.defaultMonthlyFee));
-      const initialYearVal = loaded.previousYearBalances?.[String(yr)] ?? loaded.previousYearBalance ?? 0;
+      const initialYearVal = loaded.previousYearBalances?.[String(yr)] ?? 0;
       setPreviousYearBalanceInput(String(initialYearVal));
       setManagerAptInput(loaded.managerApartmentNo || "");
       setAnnouncementInput(loaded.announcement || "");
@@ -672,7 +673,7 @@ export default function App() {
       const normalized = normalizeData(rawBackup);
       await saveData(normalized, { bypassSyncLock: true });
       setDefaultFeeInput(String(normalized.defaultMonthlyFee));
-      const yrVal = normalized.previousYearBalances?.[String(selectedYear)] ?? normalized.previousYearBalance ?? 0;
+      const yrVal = normalized.previousYearBalances?.[String(selectedYear)] ?? 0;
       setPreviousYearBalanceInput(String(yrVal));
       setManagerAptInput(normalized.managerApartmentNo || "");
       setAnnouncementInput(normalized.announcement || "");
@@ -689,6 +690,7 @@ export default function App() {
   const handleAdminLogin = (e) => {
     e.preventDefault();
     if (adminPassInput === data.adminPassword) {
+      setSelectedYear(new Date().getFullYear());
       setSession({ type: 'admin' });
       setAdminPassInput("");
       showNotification("Yönetici paneline giriş yapıldı.");
@@ -705,6 +707,7 @@ export default function App() {
       return;
     }
     if (apt.phone === loginPassword.trim()) {
+      setSelectedYear(new Date().getFullYear());
       setSession({ type: 'resident', aptNo: apt.no });
       setLoginPassword("");
 
@@ -811,13 +814,20 @@ export default function App() {
   const previousBalance = round2(
     data.previousYearBalances?.[String(selectedYear)] !== undefined
       ? data.previousYearBalances[String(selectedYear)]
-      : (Number(selectedYear) === currentYear ? (data.previousYearBalance || 0) : 0)
+      : 0
   );
 
   const yearExpenses = data.expenses.filter(
     exp => getYearFromDateStr(exp.date, selectedYear) === Number(selectedYear)
   );
-  const activeExpenses = showAllYearsExpenses ? data.expenses : yearExpenses;
+
+  const yearCleaningLogs = (data.cleaningLogs || []).filter(
+    log => getYearFromDateStr(log.date, selectedYear) === Number(selectedYear)
+  );
+
+  const yearElevatorLogs = (data.elevatorLogs || []).filter(
+    log => getYearFromDateStr(log.date, selectedYear) === Number(selectedYear)
+  );
 
   const totalBalance = round2(previousBalance + totalIncomeFromFees + totalIncomeFromExtras);
   const totalExpenses = round2(yearExpenses.reduce((acc, exp) => acc + round2(exp.amount || 0), 0));
@@ -1137,7 +1147,9 @@ export default function App() {
             <div className="bg-emerald-600 p-2.5 rounded-xl"><Building2 className="w-7 h-7 text-white" /></div>
             <div>
               <h1 className="text-xl font-bold">Çağ Trio Apartmanı C Blok</h1>
-              <p className="text-xs text-slate-400">Yönetim ve Bilgilendirme Paneli</p>
+              <p className="text-xs text-slate-400">
+                Yönetim ve Bilgilendirme Paneli <span className="ml-1.5 text-[10px] bg-slate-800 border border-slate-700 text-emerald-300 px-1.5 py-0.5 rounded font-mono">v1.0.0</span>
+              </p>
             </div>
           </div>
           {session && (
@@ -1617,26 +1629,32 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                {yearExtraItems.map(item => (
-                  <div key={item.id} className="bg-white p-6 rounded-2xl border">
-                    <div className="flex justify-between items-center mb-4 pb-2 border-b">
-                      <h4 className="font-bold">{item.title} ({formatMoney(item.amountPerApt)} ₺ / Daire • {item.date})</h4>
-                      <button disabled={Boolean(syncLockReason)} onClick={() => commitData({ ...data, extraItems: data.extraItems.filter(i => i.id !== item.id) }, "Ekstra kalemi silindi.")} className="text-rose-600 text-xs disabled:opacity-50"><Trash2 className="w-4 h-4 inline" /> Sil</button>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
-                      {data.apartments.map(apt => {
-                        const key = `${item.id}_${apt.no}`;
-                        const isPaid = !!data.extraPayments?.[key];
-                        return (
-                          <button key={apt.id} disabled={Boolean(syncLockReason)} onClick={() => commitData({ ...data, extraPayments: { ...(data.extraPayments || {}), [key]: !isPaid } })} className={`p-3 rounded-xl border text-left flex justify-between items-center disabled:opacity-50 ${isPaid ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-slate-50'}`}>
-                            <span className="font-bold text-xs">Daire {apt.no}</span>
-                            <span className={`w-5 h-5 rounded flex items-center justify-center text-xs ${isPaid ? 'bg-emerald-600 text-white' : 'bg-slate-200'}`}>{isPaid ? '✓' : ''}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                {yearExtraItems.length === 0 ? (
+                  <div className="bg-white p-6 rounded-2xl border text-sm text-slate-500">
+                    {selectedYear} yılı için ekstra / demirbaş kaydı bulunmuyor.
                   </div>
-                ))}
+                ) : (
+                  yearExtraItems.map(item => (
+                    <div key={item.id} className="bg-white p-6 rounded-2xl border">
+                      <div className="flex justify-between items-center mb-4 pb-2 border-b">
+                        <h4 className="font-bold">{item.title} ({formatMoney(item.amountPerApt)} ₺ / Daire • {item.date})</h4>
+                        <button disabled={Boolean(syncLockReason)} onClick={() => commitData({ ...data, extraItems: data.extraItems.filter(i => i.id !== item.id) }, "Ekstra kalemi silindi.")} className="text-rose-600 text-xs disabled:opacity-50"><Trash2 className="w-4 h-4 inline" /> Sil</button>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
+                        {data.apartments.map(apt => {
+                          const key = `${item.id}_${apt.no}`;
+                          const isPaid = !!data.extraPayments?.[key];
+                          return (
+                            <button key={apt.id} disabled={Boolean(syncLockReason)} onClick={() => commitData({ ...data, extraPayments: { ...(data.extraPayments || {}), [key]: !isPaid } })} className={`p-3 rounded-xl border text-left flex justify-between items-center disabled:opacity-50 ${isPaid ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-slate-50'}`}>
+                              <span className="font-bold text-xs">Daire {apt.no}</span>
+                              <span className={`w-5 h-5 rounded flex items-center justify-center text-xs ${isPaid ? 'bg-emerald-600 text-white' : 'bg-slate-200'}`}>{isPaid ? '✓' : ''}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             )}
 
@@ -1715,45 +1733,40 @@ export default function App() {
 
                 <div className="bg-white p-6 rounded-2xl border overflow-x-auto">
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                    <h3 className="text-lg font-bold">
-                      {showAllYearsExpenses ? "Tüm Yılların Harcamaları & Fişler" : `${selectedYear} Yılı Harcamaları & Fişler`}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setShowAllYearsExpenses(prev => !prev)}
-                      className="px-3.5 py-2 rounded-xl text-xs font-semibold border bg-slate-50 hover:bg-slate-100"
-                    >
-                      {showAllYearsExpenses ? `Yalnızca ${selectedYear} Göster` : "Tüm Yılları Göster"}
-                    </button>
+                    <h3 className="text-lg font-bold">{selectedYear} Yılı Harcamaları & Fişler</h3>
                   </div>
-                  <table className="w-full text-left text-sm">
-                    <thead>
-                      <tr className="border-b bg-slate-50">
-                        <th className="p-3">Tarih</th><th className="p-3">Kategori</th><th className="p-3">Açıklama</th><th className="p-3 text-center">Fiş</th><th className="p-3 text-right">Tutar</th><th className="p-3 text-center">Düzenle</th><th className="p-3 text-right">Sil</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {activeExpenses.map(exp => (
-                        <tr key={exp.id}>
-                          <td className="p-3 font-mono text-xs">{exp.date}</td>
-                          <td className="p-3"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs">{exp.category}</span></td>
-                          <td className="p-3 font-medium">{exp.title}</td>
-                          <td className="p-3 text-center">{renderReceiptAction(exp)}</td>
-                          <td className="p-3 text-right font-bold text-rose-600">-{formatMoney(exp.amount)} ₺</td>
-                          <td className="p-3 text-center">
-                            <button
-                              type="button"
-                              onClick={() => setEditingExpense({ ...exp })}
-                              className="bg-blue-50 text-blue-600 hover:bg-blue-100 p-2 rounded-lg inline-flex items-center gap-1 text-xs font-semibold"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" /> Düzenle
-                            </button>
-                          </td>
-                          <td className="p-3 text-right"><button type="button" disabled={Boolean(syncLockReason)} onClick={() => handleDeleteExpense(exp.id)} className="text-rose-500 disabled:opacity-50"><Trash2 className="w-4 h-4" /></button></td>
+                  {yearExpenses.length === 0 ? (
+                    <p className="text-sm text-slate-500">{selectedYear} yılı için harcama kaydı bulunmuyor.</p>
+                  ) : (
+                    <table className="w-full text-left text-sm">
+                      <thead>
+                        <tr className="border-b bg-slate-50">
+                          <th className="p-3">Tarih</th><th className="p-3">Kategori</th><th className="p-3">Açıklama</th><th className="p-3 text-center">Fiş</th><th className="p-3 text-right">Tutar</th><th className="p-3 text-center">Düzenle</th><th className="p-3 text-right">Sil</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y">
+                        {yearExpenses.map(exp => (
+                          <tr key={exp.id}>
+                            <td className="p-3 font-mono text-xs">{exp.date}</td>
+                            <td className="p-3"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs">{exp.category}</span></td>
+                            <td className="p-3 font-medium">{exp.title}</td>
+                            <td className="p-3 text-center">{renderReceiptAction(exp)}</td>
+                            <td className="p-3 text-right font-bold text-rose-600">-{formatMoney(exp.amount)} ₺</td>
+                            <td className="p-3 text-center">
+                              <button
+                                type="button"
+                                onClick={() => setEditingExpense({ ...exp })}
+                                className="bg-blue-50 text-blue-600 hover:bg-blue-100 p-2 rounded-lg inline-flex items-center gap-1 text-xs font-semibold"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" /> Düzenle
+                              </button>
+                            </td>
+                            <td className="p-3 text-right"><button type="button" disabled={Boolean(syncLockReason)} onClick={() => handleDeleteExpense(exp.id)} className="text-rose-500 disabled:opacity-50"><Trash2 className="w-4 h-4" /></button></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
               </div>
             )}
@@ -1761,7 +1774,7 @@ export default function App() {
             {activeTab === 'maintenance' && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="bg-white p-6 rounded-2xl border">
-                  <h3 className="text-lg font-bold mb-4">Temizlik Kayıtları & Arşiv</h3>
+                  <h3 className="text-lg font-bold mb-4">Temizlik Kayıtları ({selectedYear})</h3>
                   <div className="space-y-3 bg-slate-50 p-4 rounded-xl mb-4">
                     <input type="date" value={cleaningDate} onChange={(e) => setCleaningDate(e.target.value)} className="w-full px-3 py-2 bg-white border rounded" />
                     <input type="text" placeholder="Temizliği Yapan" value={cleaningPerson} onChange={(e) => setCleaningPerson(e.target.value)} className="w-full px-3 py-2 bg-white border rounded" />
@@ -1781,20 +1794,24 @@ export default function App() {
                     </button>
                   </div>
                   <div className="space-y-2 max-h-60 overflow-y-auto">
-                    {(data.cleaningLogs || []).map(l => (
-                      <div key={l.id} className="p-3 border rounded bg-white flex justify-between items-center text-sm">
-                        <div><span className="font-semibold">{l.person}</span>{l.note && <p className="text-xs text-slate-500">{l.note}</p>}</div>
-                        <div className="flex items-center gap-3">
-                          <span className="font-mono text-xs bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded">{l.date}</span>
-                          <button disabled={Boolean(syncLockReason)} onClick={() => commitData({ ...data, cleaningLogs: data.cleaningLogs.filter(item => item.id !== l.id) }, "Temizlik kaydı silindi.")} className="text-rose-500 disabled:opacity-50"><Trash2 className="w-4 h-4" /></button>
+                    {yearCleaningLogs.length === 0 ? (
+                      <p className="text-xs text-slate-400">{selectedYear} yılı için temizlik kaydı bulunmuyor.</p>
+                    ) : (
+                      yearCleaningLogs.map(l => (
+                        <div key={l.id} className="p-3 border rounded bg-white flex justify-between items-center text-sm">
+                          <div><span className="font-semibold">{l.person}</span>{l.note && <p className="text-xs text-slate-500">{l.note}</p>}</div>
+                          <div className="flex items-center gap-3">
+                            <span className="font-mono text-xs bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded">{l.date}</span>
+                            <button disabled={Boolean(syncLockReason)} onClick={() => commitData({ ...data, cleaningLogs: data.cleaningLogs.filter(item => item.id !== l.id) }, "Temizlik kaydı silindi.")} className="text-rose-500 disabled:opacity-50"><Trash2 className="w-4 h-4" /></button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      ))
+                    )}
                   </div>
                 </div>
 
                 <div className="bg-white p-6 rounded-2xl border">
-                  <h3 className="text-lg font-bold mb-4">Asansör Bakım Kayıtları & Arşiv</h3>
+                  <h3 className="text-lg font-bold mb-4">Asansör Bakım Kayıtları ({selectedYear})</h3>
                   <div className="space-y-3 bg-slate-50 p-4 rounded-xl mb-4">
                     <input type="date" value={elevatorDate} onChange={(e) => setElevatorDate(e.target.value)} className="w-full px-3 py-2 bg-white border rounded" />
                     <input type="text" placeholder="Bakım Firması" value={elevatorCompany} onChange={(e) => setElevatorCompany(e.target.value)} className="w-full px-3 py-2 bg-white border rounded" />
@@ -1814,15 +1831,19 @@ export default function App() {
                     </button>
                   </div>
                   <div className="space-y-2 max-h-60 overflow-y-auto">
-                    {(data.elevatorLogs || []).map(l => (
-                      <div key={l.id} className="p-3 border rounded bg-white flex justify-between items-center text-sm">
-                        <div><span className="font-semibold">{l.company}</span>{l.note && <p className="text-xs text-slate-500">{l.note}</p>}</div>
-                        <div className="flex items-center gap-3">
-                          <span className="font-mono text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded">{l.date}</span>
-                          <button disabled={Boolean(syncLockReason)} onClick={() => commitData({ ...data, elevatorLogs: data.elevatorLogs.filter(item => item.id !== l.id) }, "Asansör kaydı silindi.")} className="text-rose-500 disabled:opacity-50"><Trash2 className="w-4 h-4" /></button>
+                    {yearElevatorLogs.length === 0 ? (
+                      <p className="text-xs text-slate-400">{selectedYear} yılı için asansör bakım kaydı bulunmuyor.</p>
+                    ) : (
+                      yearElevatorLogs.map(l => (
+                        <div key={l.id} className="p-3 border rounded bg-white flex justify-between items-center text-sm">
+                          <div><span className="font-semibold">{l.company}</span>{l.note && <p className="text-xs text-slate-500">{l.note}</p>}</div>
+                          <div className="flex items-center gap-3">
+                            <span className="font-mono text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded">{l.date}</span>
+                            <button disabled={Boolean(syncLockReason)} onClick={() => commitData({ ...data, elevatorLogs: data.elevatorLogs.filter(item => item.id !== l.id) }, "Asansör kaydı silindi.")} className="text-rose-500 disabled:opacity-50"><Trash2 className="w-4 h-4" /></button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      ))
+                    )}
                   </div>
                 </div>
               </div>
@@ -2033,8 +2054,8 @@ export default function App() {
             const totalExtraPaid = round2(yearExtraItems.reduce((acc, item) => data.extraPayments?.[`${item.id}_${currentApt.no}`] ? acc + round2(item.amountPerApt || 0) : acc, 0));
             const residentTotalPaid = round2(totalFeePaid + totalExtraPaid);
 
-            const lastTwoCleanings = [...(data.cleaningLogs || [])].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 2);
-            const lastTwoElevators = [...(data.elevatorLogs || [])].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 2);
+            const lastTwoCleanings = [...yearCleaningLogs].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 2);
+            const lastTwoElevators = [...yearElevatorLogs].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 2);
             const lastFiveExpenses = [...yearExpenses].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
             const isFirstLogin = !currentApt.passwordChanged;
 
@@ -2258,9 +2279,9 @@ export default function App() {
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="bg-white p-6 rounded-2xl border">
-                    <h3 className="text-lg font-bold mb-3">Son Yapılan Temizlikler</h3>
+                    <h3 className="text-lg font-bold mb-3">Son Yapılan Temizlikler ({selectedYear})</h3>
                     {lastTwoCleanings.length === 0 ? (
-                      <p className="text-xs text-slate-400">Henüz temizlik kaydı bulunmuyor.</p>
+                      <p className="text-xs text-slate-400">{selectedYear} yılı için temizlik kaydı bulunmuyor.</p>
                     ) : (
                       <div className="space-y-2">
                         {lastTwoCleanings.map(l => (
@@ -2277,9 +2298,9 @@ export default function App() {
                   </div>
 
                   <div className="bg-white p-6 rounded-2xl border">
-                    <h3 className="text-lg font-bold mb-3">Son Asansör Bakımları</h3>
+                    <h3 className="text-lg font-bold mb-3">Son Asansör Bakımları ({selectedYear})</h3>
                     {lastTwoElevators.length === 0 ? (
-                      <p className="text-xs text-slate-400">Henüz asansör bakım kaydı bulunmuyor.</p>
+                      <p className="text-xs text-slate-400">{selectedYear} yılı için asansör bakım kaydı bulunmuyor.</p>
                     ) : (
                       <div className="space-y-2">
                         {lastTwoElevators.map(l => (
