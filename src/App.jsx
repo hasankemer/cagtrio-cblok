@@ -1,10 +1,17 @@
+Güncellenmiş App.jsx kodunu aşağıda hazırladım. Yıl bazlı ayrım, tek tuşla bir sonraki yılın devrine kasa aktarma butonu ve seçili yılın devir/kasa bakiyesini doğrudan değiştirme alanı eklendi.
+Eklenen / Değişen Başlıca Yerler
+ * Yıl Bazlı Devir (previousYearBalances): 2026, 2027 gibi yıllara göre ayrı devir bakiyesi tutulur; eski previousYearBalance alanı gelirse normalizeData içinde geriye dönük uyumlu şekilde taşınır.
+ * Yıl Bazlı Harcama ve Ekstra Hesapları: totalExpenses, expensesByCategory, extraItems ve extraPayments seçili yıla (selectedYear) göre filtrelenir.
+ * Devir Aktarma Butonu: Ayarlar > Önceki Yıldan Devir kartında seçili yılın net kasasını (örneğin 2026 net kasasını) tek tuşla 2027 devrine aktaran buton yer alır.
+ * Manuel Kasa / Devir Düzenleme: İsterseniz seçili yılın devir kutusuna doğrudan yeni bir tutar yazıp Devir Tutarını Kaydet ile kasayı elle değiştirebilirsiniz.
+ * Yıl Seçici ve Footer: Sakin ve yönetici panellerinde seçili yıl özet kartlarla uyumlu çalışır; alt bilgi © {Math.max(2026, currentYear)} olarak güncellendi.
 import React, { useState, useEffect, useRef } from 'react';
 import { initializeApp } from 'firebase/app';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
 import { 
   Building2, Users, Wallet, Wrench, Shield, Key, Plus, Trash2, 
   CheckCircle2, AlertCircle, Phone, ArrowUpRight, 
-  Sparkles, RefreshCw, LogOut, FileText, Layers, DollarSign, Image as ImageIcon, X, Edit3, Eye, Activity, Bell, Printer, MessageSquarePlus, Lock, Download, Upload, ExternalLink
+  Sparkles, RefreshCw, LogOut, FileText, Layers, DollarSign, Image as ImageIcon, X, Edit3, Eye, Activity, Bell, Printer, MessageSquarePlus, Lock, Download, Upload, ExternalLink, ArrowRight
 } from 'lucide-react';
 
 const firebaseConfig = {
@@ -27,6 +34,8 @@ try {
   console.warn("Firebase bağlantı hatası:", e);
 }
 
+const CURRENT_YEAR_FALLBACK = new Date().getFullYear();
+
 const DEFAULT_SAMPLE_DATA = {
   adminPassword: "admin",
   defaultMonthlyFee: 500,
@@ -40,6 +49,7 @@ const DEFAULT_SAMPLE_DATA = {
     { id: 4, no: "4", owner: "Fatma Şahin", phone: "3456", monthlyFee: 500, passwordChanged: false },
   ],
   previousYearBalance: 1250,
+  previousYearBalances: { [CURRENT_YEAR_FALLBACK]: 1250 },
   payments: {},
   extraItems: [
     { id: 101, title: "Güvenlik Kamera Sistemi Kurulumu", amountPerApt: 1500, date: "2026-02-01" }
@@ -63,6 +73,7 @@ const EMPTY_DATA = {
   showResidentTotals: true,
   apartments: [],
   previousYearBalance: 0,
+  previousYearBalances: {},
   payments: {},
   extraItems: [],
   extraPayments: {},
@@ -106,6 +117,11 @@ const formatMoney = (val) => {
 
 const isFourDigitNumber = (val) => /^\d{4}$/.test(String(val || "").trim());
 
+const getYearFromDateStr = (dateStr, fallbackYear = new Date().getFullYear()) => {
+  const match = String(dateStr || "").match(/^(\d{4})/);
+  return match ? Number(match[1]) : Number(fallbackYear);
+};
+
 const normalizeSafeUrl = (rawUrl) => {
   const trimmed = String(rawUrl || "").trim();
   if (!trimmed) return "";
@@ -121,51 +137,77 @@ const normalizeSafeUrl = (rawUrl) => {
   }
 };
 
-const normalizeData = (raw) => ({
-  ...EMPTY_DATA,
-  ...(raw || {}),
-  adminPassword: raw?.adminPassword || "admin",
-  defaultMonthlyFee: raw?.defaultMonthlyFee !== undefined ? round2(raw.defaultMonthlyFee) : 500,
-  managerApartmentNo: raw?.managerApartmentNo || "",
-  managerHistory: Array.isArray(raw?.managerHistory) ? raw.managerHistory : [],
-  showResidentTotals: raw?.showResidentTotals !== undefined ? Boolean(raw.showResidentTotals) : true,
-  apartments: Array.isArray(raw?.apartments)
-    ? raw.apartments.map(a => ({
-        ...a,
-        no: String(a.no || "").trim(),
-        owner: String(a.owner || "").trim(),
-        phone: String(a.phone || "").trim(),
-        monthlyFee: a.monthlyFee !== undefined ? round2(a.monthlyFee) : 500,
-        passwordChanged: Boolean(a.passwordChanged)
-      }))
-    : [],
-  previousYearBalance: raw?.previousYearBalance !== undefined ? round2(raw.previousYearBalance) : 0,
-  payments: (() => {
-    const oldPayments = raw?.payments || {};
-    const migrated = { ...oldPayments };
-    Object.entries(oldPayments).forEach(([key, value]) => {
-      if (!/^\d{4}_/.test(key) && /^.+_\d{1,2}$/.test(key)) migrated[`${new Date().getFullYear()}_${key}`] = value;
+const normalizePreviousYearBalances = (raw) => {
+  const currentYear = new Date().getFullYear();
+  const map = {};
+  if (raw?.previousYearBalances && typeof raw.previousYearBalances === "object") {
+    Object.entries(raw.previousYearBalances).forEach(([yr, val]) => {
+      if (/^\d{4}$/.test(String(yr)) && Number.isFinite(Number(val))) {
+        map[String(yr)] = round2(val);
+      }
     });
-    return migrated;
-  })(),
-  extraItems: Array.isArray(raw?.extraItems)
-    ? raw.extraItems.map(item => ({ ...item, amountPerApt: round2(item.amountPerApt) }))
-    : [],
-  extraPayments: raw?.extraPayments || {},
-  expenses: Array.isArray(raw?.expenses)
-    ? raw.expenses.map(e => ({
-        ...e,
-        amount: round2(e.amount),
-        receiptImage: e.receiptImage || "",
-        receiptUrl: normalizeSafeUrl(e.receiptUrl || "")
-      }))
-    : [],
-  cleaningLogs: Array.isArray(raw?.cleaningLogs) ? raw.cleaningLogs : [],
-  elevatorLogs: Array.isArray(raw?.elevatorLogs) ? raw.elevatorLogs : [],
-  loginLogs: Array.isArray(raw?.loginLogs) ? raw.loginLogs : [],
-  announcement: raw?.announcement !== undefined ? raw.announcement : "",
-  requests: Array.isArray(raw?.requests) ? raw.requests : []
-});
+  }
+  if (Object.keys(map).length === 0 && raw?.previousYearBalance !== undefined) {
+    map[String(currentYear)] = round2(raw.previousYearBalance);
+  }
+  return map;
+};
+
+const normalizeData = (raw) => {
+  const previousYearBalances = normalizePreviousYearBalances(raw);
+  const currentYearKey = String(new Date().getFullYear());
+  const legacyPreviousBalance =
+    previousYearBalances[currentYearKey] !== undefined
+      ? previousYearBalances[currentYearKey]
+      : round2(raw?.previousYearBalance ?? 0);
+
+  return {
+    ...EMPTY_DATA,
+    ...(raw || {}),
+    adminPassword: raw?.adminPassword || "admin",
+    defaultMonthlyFee: raw?.defaultMonthlyFee !== undefined ? round2(raw.defaultMonthlyFee) : 500,
+    managerApartmentNo: raw?.managerApartmentNo || "",
+    managerHistory: Array.isArray(raw?.managerHistory) ? raw.managerHistory : [],
+    showResidentTotals: raw?.showResidentTotals !== undefined ? Boolean(raw.showResidentTotals) : true,
+    apartments: Array.isArray(raw?.apartments)
+      ? raw.apartments.map(a => ({
+          ...a,
+          no: String(a.no || "").trim(),
+          owner: String(a.owner || "").trim(),
+          phone: String(a.phone || "").trim(),
+          monthlyFee: a.monthlyFee !== undefined ? round2(a.monthlyFee) : 500,
+          passwordChanged: Boolean(a.passwordChanged)
+        }))
+      : [],
+    previousYearBalance: legacyPreviousBalance,
+    previousYearBalances,
+    payments: (() => {
+      const oldPayments = raw?.payments || {};
+      const migrated = { ...oldPayments };
+      Object.entries(oldPayments).forEach(([key, value]) => {
+        if (!/^\d{4}_/.test(key) && /^.+_\d{1,2}$/.test(key)) migrated[`${new Date().getFullYear()}_${key}`] = value;
+      });
+      return migrated;
+    })(),
+    extraItems: Array.isArray(raw?.extraItems)
+      ? raw.extraItems.map(item => ({ ...item, amountPerApt: round2(item.amountPerApt) }))
+      : [],
+    extraPayments: raw?.extraPayments || {},
+    expenses: Array.isArray(raw?.expenses)
+      ? raw.expenses.map(e => ({
+          ...e,
+          amount: round2(e.amount),
+          receiptImage: e.receiptImage || "",
+          receiptUrl: normalizeSafeUrl(e.receiptUrl || "")
+        }))
+      : [],
+    cleaningLogs: Array.isArray(raw?.cleaningLogs) ? raw.cleaningLogs : [],
+    elevatorLogs: Array.isArray(raw?.elevatorLogs) ? raw.elevatorLogs : [],
+    loginLogs: Array.isArray(raw?.loginLogs) ? raw.loginLogs : [],
+    announcement: raw?.announcement !== undefined ? raw.announcement : "",
+    requests: Array.isArray(raw?.requests) ? raw.requests : []
+  };
+};
 
 const validateBeforeSave = (candidate) => {
   if (!candidate || typeof candidate !== "object") {
@@ -182,9 +224,6 @@ const validateBeforeSave = (candidate) => {
   }
   if (!Number.isFinite(Number(candidate.defaultMonthlyFee)) || Number(candidate.defaultMonthlyFee) < 0) {
     throw new Error("Varsayılan aylık aidat tutarı geçersiz.");
-  }
-  if (!Number.isFinite(Number(candidate.previousYearBalance))) {
-    throw new Error("Önceki yıldan devir bakiyesi geçersiz.");
   }
 
   const seenAptNos = new Set();
@@ -249,6 +288,7 @@ const compressImageToBase64 = (file, maxWidth = 900, quality = 0.65) =>
   });
 
 export default function App() {
+  const currentYear = new Date().getFullYear();
   const [data, setData] = useState(DEFAULT_SAMPLE_DATA);
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState(null);
@@ -260,8 +300,9 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState("");
   const [adminPassInput, setAdminPassInput] = useState("");
   const [activeTab, setActiveTab] = useState("dashboard");
-  const currentYear = new Date().getFullYear();
   const [selectedYear, setSelectedYear] = useState(currentYear);
+  const [showAllYearsExpenses, setShowAllYearsExpenses] = useState(false);
+  const [managerAptInput, setManagerAptInput] = useState("");
   const [managerEffectiveDate, setManagerEffectiveDate] = useState(`${currentYear}-${String(new Date().getMonth() + 1).padStart(2, "0")}-01`);
 
   const [newAptNo, setNewAptNo] = useState("");
@@ -314,11 +355,22 @@ export default function App() {
   }, [data]);
 
   useEffect(() => {
+    const yearBalances = data.previousYearBalances || {};
+    const val = yearBalances[String(selectedYear)] !== undefined
+      ? yearBalances[String(selectedYear)]
+      : (Number(selectedYear) === currentYear ? (data.previousYearBalance ?? 0) : 0);
+    setPreviousYearBalanceInput(String(val));
+  }, [selectedYear, data.previousYearBalances, data.previousYearBalance, currentYear]);
+
+  useEffect(() => {
     const applyLoadedData = (loaded) => {
+      const yr = new Date().getFullYear();
       setData(loaded);
       dataRef.current = loaded;
       setDefaultFeeInput(String(loaded.defaultMonthlyFee));
-      setPreviousYearBalanceInput(String(loaded.previousYearBalance ?? 0));
+      const initialYearVal = loaded.previousYearBalances?.[String(yr)] ?? loaded.previousYearBalance ?? 0;
+      setPreviousYearBalanceInput(String(initialYearVal));
+      setManagerAptInput(loaded.managerApartmentNo || "");
       setAnnouncementInput(loaded.announcement || "");
     };
 
@@ -466,7 +518,7 @@ export default function App() {
         id: Date.now(),
         title: trimmedTitle,
         amount: round2(numericAmount),
-        date: expDate || new Date().toISOString().split('T')[0],
+        date: expDate || `${selectedYear}-01-01`,
         category: expCat || "Genel",
         receiptImage: cleanedUrl ? "" : (expReceipt || ""),
         receiptUrl: cleanedUrl
@@ -486,10 +538,7 @@ export default function App() {
       showNotification("Harcama kalemi kalıcı olarak kaydedildi.");
     } catch (err) {
       console.error("Harcama kayıt hatası:", err);
-      showNotification(
-        err?.message || "Harcama Firebase'e kaydedilemedi (izin veya boyut hatası).",
-        true
-      );
+      showNotification(err?.message || "Harcama Firebase'e kaydedilemedi.", true);
     } finally {
       setSavingExpense(false);
     }
@@ -519,7 +568,7 @@ export default function App() {
         ...editingExpense,
         title: trimmedTitle,
         amount: round2(numericAmount),
-        date: editingExpense.date || new Date().toISOString().split('T')[0],
+        date: editingExpense.date || `${selectedYear}-01-01`,
         category: editingExpense.category || "Genel",
         receiptUrl: cleanedUrl,
         receiptImage: cleanedUrl ? "" : (editingExpense.receiptImage || "")
@@ -623,7 +672,9 @@ export default function App() {
       const normalized = normalizeData(rawBackup);
       await saveData(normalized, { bypassSyncLock: true });
       setDefaultFeeInput(String(normalized.defaultMonthlyFee));
-      setPreviousYearBalanceInput(String(normalized.previousYearBalance ?? 0));
+      const yrVal = normalized.previousYearBalances?.[String(selectedYear)] ?? normalized.previousYearBalance ?? 0;
+      setPreviousYearBalanceInput(String(yrVal));
+      setManagerAptInput(normalized.managerApartmentNo || "");
       setAnnouncementInput(normalized.announcement || "");
       showNotification("Yedek başarıyla geri yüklendi ve Firebase'e kaydedildi.");
     } catch (err) {
@@ -745,7 +796,11 @@ export default function App() {
     return acc + round2(count * fee);
   }, 0));
 
-  const totalIncomeFromExtras = round2((data.extraItems || []).reduce((acc, item) => {
+  const yearExtraItems = (data.extraItems || []).filter(
+    item => getYearFromDateStr(item.date, selectedYear) === Number(selectedYear)
+  );
+
+  const totalIncomeFromExtras = round2(yearExtraItems.reduce((acc, item) => {
     let paidCount = 0;
     data.apartments.forEach(apt => {
       if (data.extraPayments?.[`${item.id}_${apt.no}`]) paidCount++;
@@ -753,10 +808,68 @@ export default function App() {
     return acc + round2(paidCount * round2(item.amountPerApt || 0));
   }, 0));
 
-  const previousBalance = round2(data.previousYearBalance || 0);
+  const previousBalance = round2(
+    data.previousYearBalances?.[String(selectedYear)] !== undefined
+      ? data.previousYearBalances[String(selectedYear)]
+      : (Number(selectedYear) === currentYear ? (data.previousYearBalance || 0) : 0)
+  );
+
+  const yearExpenses = data.expenses.filter(
+    exp => getYearFromDateStr(exp.date, selectedYear) === Number(selectedYear)
+  );
+  const activeExpenses = showAllYearsExpenses ? data.expenses : yearExpenses;
+
   const totalBalance = round2(previousBalance + totalIncomeFromFees + totalIncomeFromExtras);
-  const totalExpenses = round2(data.expenses.reduce((acc, exp) => acc + round2(exp.amount || 0), 0));
+  const totalExpenses = round2(yearExpenses.reduce((acc, exp) => acc + round2(exp.amount || 0), 0));
   const netBalance = round2(totalBalance - totalExpenses);
+
+  const nextYear = Number(selectedYear) + 1;
+
+  const handleSaveYearCarryover = async () => {
+    if (String(previousYearBalanceInput).trim() === "") {
+      return showNotification("Lütfen devir tutarı girin.", true);
+    }
+    const amount = round2(previousYearBalanceInput);
+    if (!Number.isFinite(amount)) {
+      return showNotification("Geçerli bir devir tutarı girin.", true);
+    }
+    const nextBalances = {
+      ...(data.previousYearBalances || {}),
+      [String(selectedYear)]: amount
+    };
+    await commitData(
+      {
+        ...data,
+        previousYearBalances: nextBalances,
+        previousYearBalance: Number(selectedYear) === currentYear ? amount : data.previousYearBalance
+      },
+      `${selectedYear} yılı devir / kasa bakiyesi ${formatMoney(amount)} ₺ olarak kaydedildi.`
+    );
+  };
+
+  const handleTransferNetToNextYear = async () => {
+    const confirmed = window.confirm(
+      `${selectedYear} yılının net kasası (${formatMoney(netBalance)} ₺), ${nextYear} yılı devir bakiyesi olarak yazılsın mı?`
+    );
+    if (!confirmed) return;
+
+    const nextBalances = {
+      ...(data.previousYearBalances || {}),
+      [String(nextYear)]: netBalance
+    };
+    const ok = await commitData(
+      {
+        ...data,
+        previousYearBalances: nextBalances,
+        previousYearBalance: nextYear === currentYear ? netBalance : data.previousYearBalance
+      },
+      `${formatMoney(netBalance)} ₺ tutar ${nextYear} yılı devrine aktarıldı.`
+    );
+    if (ok) {
+      setSelectedYear(nextYear);
+      setPreviousYearBalanceInput(String(netBalance));
+    }
+  };
 
   const loginStatsByApt = data.apartments.map(apt => {
     const logs = (data.loginLogs || []).filter(l => String(l.aptNo) === String(apt.no));
@@ -768,7 +881,7 @@ export default function App() {
     };
   });
 
-  const expensesByCategory = data.expenses.reduce((acc, exp) => {
+  const expensesByCategory = yearExpenses.reduce((acc, exp) => {
     const cat = exp.category || "Genel";
     acc[cat] = round2((acc[cat] || 0) + round2(exp.amount || 0));
     return acc;
@@ -805,7 +918,7 @@ export default function App() {
           <div className="bg-white rounded-2xl max-w-3xl w-full p-6 relative shadow-2xl flex flex-col max-h-[85vh]">
             <div className="flex justify-between items-center mb-4 pb-3 border-b">
               <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <FileText className="w-5 h-5 text-emerald-600" /> Tüm Apartman Harcamaları ve Fiş Arşivi
+                <FileText className="w-5 h-5 text-emerald-600" /> {selectedYear} Yılı Harcamaları ve Fiş Arşivi
               </h3>
               <button onClick={() => setShowAllExpensesModal(false)} className="bg-slate-100 p-2 rounded-full hover:bg-slate-200">
                 <X className="w-5 h-5 text-slate-700" />
@@ -822,7 +935,7 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {data.expenses.map(exp => (
+                  {yearExpenses.map(exp => (
                     <tr key={exp.id}>
                       <td className="p-3 font-mono text-xs">{exp.date}</td>
                       <td className="p-3 font-medium">{exp.title}</td>
@@ -1103,12 +1216,30 @@ export default function App() {
           <div className="space-y-6">
             <div className="bg-white p-4 rounded-2xl shadow-sm border flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
               <div>
-                <h2 className="text-sm font-bold text-slate-900">Yönetim Kontrolleri & Yedekleme</h2>
+                <h2 className="text-sm font-bold text-slate-900">Yönetim Kontrolleri, Yıl Seçimi & Yedekleme</h2>
                 <p className="text-xs text-slate-500">
-                  Sakin ekranındaki harcama ve kasa özetini açıp kapatın veya tam JSON yedeği alın.
+                  Aktif mali yıl: <strong>{selectedYear}</strong> • Sakin kasa özeti, devir aktarımı ve JSON yedekleme.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(Number(e.target.value))}
+                  className="border rounded-xl px-3 py-2 bg-slate-50 text-xs font-bold"
+                  aria-label="Mali Yıl"
+                >
+                  {Array.from({ length: 7 }, (_, i) => currentYear - 3 + i).map(year => (
+                    <option key={year} value={year}>{year} Yılı</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={Boolean(syncLockReason)}
+                  onClick={handleTransferNetToNextYear}
+                  className="bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <ArrowRight className="w-4 h-4" /> {selectedYear} Kasasını {nextYear}'e Devret
+                </button>
                 <button
                   type="button"
                   disabled={Boolean(syncLockReason)}
@@ -1166,7 +1297,7 @@ export default function App() {
             {activeTab === 'dashboard' && (
               <div className="space-y-6">
                 <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-                  <div className="bg-white p-5 rounded-2xl border"><p className="text-xs text-slate-400">Devir</p><h3 className="text-xl font-bold">{formatMoney(previousBalance)} ₺</h3></div>
+                  <div className="bg-white p-5 rounded-2xl border"><p className="text-xs text-slate-400">{selectedYear} Devir</p><h3 className="text-xl font-bold">{formatMoney(previousBalance)} ₺</h3></div>
                   <div className="bg-white p-5 rounded-2xl border"><p className="text-xs text-slate-400">Aidatlar</p><h3 className="text-xl font-bold text-emerald-600">{formatMoney(totalIncomeFromFees)} ₺</h3></div>
                   <div className="bg-white p-5 rounded-2xl border"><p className="text-xs text-slate-400">Ekstralar</p><h3 className="text-xl font-bold text-indigo-600">{formatMoney(totalIncomeFromExtras)} ₺</h3></div>
                   <div className="bg-white p-5 rounded-2xl border"><p className="text-xs text-slate-400">Harcamalar</p><h3 className="text-xl font-bold text-rose-600">{formatMoney(totalExpenses)} ₺</h3></div>
@@ -1178,7 +1309,7 @@ export default function App() {
                 </div>
 
                 <div className="bg-white p-6 rounded-2xl border">
-                  <h3 className="text-lg font-bold mb-4 flex items-center gap-2"><Layers className="w-5 h-5 text-emerald-600" /> Kategoriye Göre Harcama Dağılımı</h3>
+                  <h3 className="text-lg font-bold mb-4 flex items-center gap-2"><Layers className="w-5 h-5 text-emerald-600" /> {selectedYear} Yılı Kategoriye Göre Harcama Dağılımı</h3>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                     {Object.entries(expensesByCategory).map(([cat, amt]) => (
                       <div key={cat} className="p-4 rounded-xl border bg-slate-50">
@@ -1186,14 +1317,14 @@ export default function App() {
                         <p className="text-lg font-bold text-rose-600 mt-1">{formatMoney(amt)} ₺</p>
                       </div>
                     ))}
-                    {Object.keys(expensesByCategory).length === 0 && <p className="text-xs text-slate-400">Henüz harcama bulunmuyor.</p>}
+                    {Object.keys(expensesByCategory).length === 0 && <p className="text-xs text-slate-400">{selectedYear} yılı için harcama bulunmuyor.</p>}
                   </div>
                 </div>
 
                 <div className="bg-white p-6 rounded-2xl border flex flex-col sm:flex-row justify-between items-center gap-4">
                   <div>
                     <h3 className="text-lg font-bold">Raporlar & Yazdırma</h3>
-                    <p className="text-xs text-slate-500">Tüm kasa özetini ve harcamaları yazdırılabilir formatta açın.</p>
+                    <p className="text-xs text-slate-500">{selectedYear} yılı kasa özetini ve harcamaları yazdırılabilir formatta açın.</p>
                   </div>
                   <button onClick={() => window.print()} className="bg-slate-900 hover:bg-slate-800 text-white px-6 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2 shadow">
                     <Printer className="w-4 h-4" /> Rapor Al / Yazdır
@@ -1430,7 +1561,7 @@ export default function App() {
                               type="button"
                               disabled={Boolean(syncLockReason)}
                               onClick={() => {
-                                if (!window.confirm(`Daire ${apt.no} silinsin mi? Bu daireye ait tüm yılların aylık aidat ve ekstra ödeme işaretleri de silinecek. Daireyi yeniden eklerseniz ayları yeniden işaretleyebilirsiniz.`)) return;
+                                if (!window.confirm(`Daire ${apt.no} silinsin mi? Bu daireye ait tüm yılların aylık aidat ve ekstra ödeme işaretleri de silinecek.`)) return;
                                 const aptNo = String(apt.no);
                                 const cleanedPayments = Object.fromEntries(
                                   Object.entries(data.payments || {}).filter(([paymentKey]) => {
@@ -1463,7 +1594,7 @@ export default function App() {
             {activeTab === 'extras' && (
               <div className="space-y-6">
                 <div className="bg-white p-6 rounded-2xl border">
-                  <h3 className="text-lg font-bold mb-4">Ekstra / Demirbaş Ekle</h3>
+                  <h3 className="text-lg font-bold mb-4">Ekstra / Demirbaş Ekle ({selectedYear})</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                     <input type="text" placeholder="Kalem Adı" value={extraTitle} onChange={(e) => setExtraTitle(e.target.value)} className="px-4 py-2.5 border rounded-xl" />
                     <input type="number" step="0.01" placeholder="Daire Başı Tutar" value={extraAmount} onChange={(e) => setExtraAmount(e.target.value)} className="px-4 py-2.5 border rounded-xl" />
@@ -1486,10 +1617,10 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                {(data.extraItems || []).map(item => (
+                {yearExtraItems.map(item => (
                   <div key={item.id} className="bg-white p-6 rounded-2xl border">
                     <div className="flex justify-between items-center mb-4 pb-2 border-b">
-                      <h4 className="font-bold">{item.title} ({formatMoney(item.amountPerApt)} ₺ / Daire)</h4>
+                      <h4 className="font-bold">{item.title} ({formatMoney(item.amountPerApt)} ₺ / Daire • {item.date})</h4>
                       <button disabled={Boolean(syncLockReason)} onClick={() => commitData({ ...data, extraItems: data.extraItems.filter(i => i.id !== item.id) }, "Ekstra kalemi silindi.")} className="text-rose-600 text-xs disabled:opacity-50"><Trash2 className="w-4 h-4 inline" /> Sil</button>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
@@ -1583,7 +1714,18 @@ export default function App() {
                 </div>
 
                 <div className="bg-white p-6 rounded-2xl border overflow-x-auto">
-                  <h3 className="text-lg font-bold mb-4">Harcama Geçmişi & Fişler</h3>
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <h3 className="text-lg font-bold">
+                      {showAllYearsExpenses ? "Tüm Yılların Harcamaları & Fişler" : `${selectedYear} Yılı Harcamaları & Fişler`}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllYearsExpenses(prev => !prev)}
+                      className="px-3.5 py-2 rounded-xl text-xs font-semibold border bg-slate-50 hover:bg-slate-100"
+                    >
+                      {showAllYearsExpenses ? `Yalnızca ${selectedYear} Göster` : "Tüm Yılları Göster"}
+                    </button>
+                  </div>
                   <table className="w-full text-left text-sm">
                     <thead>
                       <tr className="border-b bg-slate-50">
@@ -1591,7 +1733,7 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {data.expenses.map(exp => (
+                      {activeExpenses.map(exp => (
                         <tr key={exp.id}>
                           <td className="p-3 font-mono text-xs">{exp.date}</td>
                           <td className="p-3"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs">{exp.category}</span></td>
@@ -1725,26 +1867,34 @@ export default function App() {
                 </div>
 
                 <div className="bg-white p-6 rounded-2xl border">
-                  <h3 className="text-lg font-bold mb-2">Önceki Yıldan Devir</h3>
-                  <p className="text-sm text-slate-500 mb-3">Geçen yıldan bu yıla devreden kasa bakiyesini girin.</p>
+                  <h3 className="text-lg font-bold mb-2">{selectedYear} Yılı Devir / Kasa Bakiyesi</h3>
+                  <p className="text-sm text-slate-500 mb-3">
+                    Seçili yılın açılış kasasını elle değiştirebilir veya mevcut net kasayı tek tuşla {nextYear} yılına aktarabilirsiniz.
+                  </p>
                   <div className="flex gap-3 items-center">
                     <input type="number" step="0.01" value={previousYearBalanceInput} onChange={(e) => setPreviousYearBalanceInput(e.target.value)} className="flex-1 min-w-0 px-4 py-2.5 border rounded-xl font-bold text-lg" placeholder="Devir tutarı" />
                     <span className="font-semibold text-slate-500">₺</span>
                   </div>
-                  <button
-                    type="button"
-                    disabled={Boolean(syncLockReason)}
-                    onClick={() => {
-                      if (String(previousYearBalanceInput).trim() === "") return showNotification("Lütfen devir tutarı girin.", true);
-                      const amount = round2(previousYearBalanceInput);
-                      if (!Number.isFinite(amount)) return showNotification("Geçerli bir devir tutarı girin.", true);
-                      commitData({ ...data, previousYearBalance: amount }, "Devir tutarı kaydedildi.");
-                    }}
-                    className="mt-3 w-full bg-emerald-600 disabled:opacity-50 text-white py-2.5 rounded-xl font-semibold"
-                  >
-                    Devir Tutarını Kaydet
-                  </button>
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      disabled={Boolean(syncLockReason)}
+                      onClick={handleSaveYearCarryover}
+                      className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white py-2.5 rounded-xl font-semibold text-sm"
+                    >
+                      Devir Tutarını Kaydet
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(syncLockReason)}
+                      onClick={handleTransferNetToNextYear}
+                      className="w-full bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white py-2.5 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-1.5"
+                    >
+                      <ArrowRight className="w-4 h-4" /> {nextYear}'e Devret ({formatMoney(netBalance)} ₺)
+                    </button>
+                  </div>
                 </div>
+
                 <div className="bg-white p-6 rounded-2xl border flex flex-col justify-between">
                   <div>
                     <h3 className="text-lg font-bold mb-2">Varsayılan Aylık Aidat</h3>
@@ -1781,7 +1931,7 @@ export default function App() {
                   <h3 className="text-lg font-bold mb-2">Yönetici Görev Geçmişi ve Aidat Muafiyeti</h3>
                   <p className="text-sm text-slate-500 mb-4">Yeni yöneticiyi ve göreve başlama ayını seçin. Kayıt geçmişi korunur; eski yöneticinin muafiyeti bitiş ayından sonra otomatik kalkar.</p>
                   <div className="space-y-3">
-                    <select id="manager-apartment-select" defaultValue={data.managerApartmentNo || ""} className="w-full px-4 py-2.5 border rounded-xl bg-white">
+                    <select value={managerAptInput} onChange={(e) => setManagerAptInput(e.target.value)} className="w-full px-4 py-2.5 border rounded-xl bg-white">
                       <option value="">Yönetici dairesi seçilmedi</option>
                       {data.apartments.map(apt => <option key={apt.id} value={apt.no}>Daire {apt.no} - {apt.owner}</option>)}
                     </select>
@@ -1790,8 +1940,7 @@ export default function App() {
                     <button
                       disabled={Boolean(syncLockReason)}
                       onClick={() => {
-                        const select = document.getElementById("manager-apartment-select");
-                        const nextApartmentNo = select ? select.value : "";
+                        const nextApartmentNo = managerAptInput;
                         const effectiveDate = managerEffectiveDate;
                         if (!effectiveDate || !effectiveDate.endsWith("-01")) return showNotification("Başlangıç tarihini ayın 1'i olarak seçin.", true);
                         const history = [...(data.managerHistory || [])];
@@ -1831,7 +1980,7 @@ export default function App() {
                                 title="Görev kaydını sil"
                                 aria-label={`Daire ${item.apartmentNo} görev kaydını sil`}
                                 onClick={() => {
-                                  if (!window.confirm(`Daire ${item.apartmentNo} için ${item.startDate} tarihli yönetici görev kaydı silinsin mi? Bu kayda bağlı geçmiş aidat muafiyeti hesabı da değişebilir.`)) return;
+                                  if (!window.confirm(`Daire ${item.apartmentNo} için ${item.startDate} tarihli yönetici görev kaydı silinsin mi?`)) return;
                                   const updatedHistory = (data.managerHistory || []).filter((_, historyIndex) => historyIndex !== (data.managerHistory || []).indexOf(item));
                                   const removesActiveManager = !item.endDate && String(data.managerApartmentNo || "") === String(item.apartmentNo);
                                   commitData({
@@ -1881,12 +2030,12 @@ export default function App() {
               if (!isManagerForMonth(currentApt.no, selectedYear, idx) && data.payments[getPaymentKey(selectedYear, currentApt.no, idx)]) paidMonthsCount++;
             });
             const totalFeePaid = round2(paidMonthsCount * aptFee);
-            const totalExtraPaid = round2((data.extraItems || []).reduce((acc, item) => data.extraPayments?.[`${item.id}_${currentApt.no}`] ? acc + round2(item.amountPerApt || 0) : acc, 0));
+            const totalExtraPaid = round2(yearExtraItems.reduce((acc, item) => data.extraPayments?.[`${item.id}_${currentApt.no}`] ? acc + round2(item.amountPerApt || 0) : acc, 0));
             const residentTotalPaid = round2(totalFeePaid + totalExtraPaid);
 
             const lastTwoCleanings = [...(data.cleaningLogs || [])].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 2);
             const lastTwoElevators = [...(data.elevatorLogs || [])].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 2);
-            const lastFiveExpenses = [...(data.expenses || [])].slice(0, 5);
+            const lastFiveExpenses = [...yearExpenses].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
             const isFirstLogin = !currentApt.passwordChanged;
 
             return (
@@ -1947,7 +2096,7 @@ export default function App() {
 
                 <div className="bg-gradient-to-r from-blue-600 to-indigo-700 text-white p-6 rounded-3xl flex flex-col md:flex-row justify-between items-center gap-4">
                   <div>
-                    <span className="bg-white/20 text-xs px-3 py-1 rounded-full">Daire {currentApt.no}</span>
+                    <span className="bg-white/20 text-xs px-3 py-1 rounded-full">Daire {currentApt.no} • {selectedYear}</span>
                     <h2 className="text-2xl font-bold mt-2">Hoş Geldiniz, {currentApt.owner}</h2>
                   </div>
                   <div className="flex flex-wrap gap-3">
@@ -1973,7 +2122,7 @@ export default function App() {
                 {data.showResidentTotals && (
                   <div className="bg-white p-6 rounded-2xl border">
                     <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-                      <Layers className="w-5 h-5 text-emerald-600" /> Kategoriye Göre Harcama Dağılımı
+                      <Layers className="w-5 h-5 text-emerald-600" /> {selectedYear} Yılı Kategoriye Göre Harcama Dağılımı
                     </h3>
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                       {Object.entries(expensesByCategory).map(([cat, amt]) => (
@@ -1983,7 +2132,7 @@ export default function App() {
                         </div>
                       ))}
                       {Object.keys(expensesByCategory).length === 0 && (
-                        <p className="text-xs text-slate-400">Henüz harcama bulunmuyor.</p>
+                        <p className="text-xs text-slate-400">{selectedYear} yılı için harcama bulunmuyor.</p>
                       )}
                     </div>
                   </div>
@@ -2046,12 +2195,12 @@ export default function App() {
                 </div>
 
                 <div className="bg-white p-6 rounded-2xl border">
-                  <h3 className="text-lg font-bold mb-4">Ekstra / Demirbaş Ödemelerim</h3>
-                  {(data.extraItems || []).length === 0 ? (
-                    <p className="text-sm text-slate-500">Henüz eklenmiş bir ekstra ödeme kalemi bulunmuyor.</p>
+                  <h3 className="text-lg font-bold mb-4">Ekstra / Demirbaş Ödemelerim ({selectedYear})</h3>
+                  {yearExtraItems.length === 0 ? (
+                    <p className="text-sm text-slate-500">{selectedYear} yılı için eklenmiş bir ekstra ödeme kalemi bulunmuyor.</p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {data.extraItems.map(item => {
+                      {yearExtraItems.map(item => {
                         const isPaid = !!data.extraPayments?.[`${item.id}_${currentApt.no}`];
                         return (
                           <div key={item.id} className={`p-4 rounded-xl border flex justify-between items-center ${isPaid ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-slate-50'}`}>
@@ -2072,17 +2221,17 @@ export default function App() {
                 <div className="bg-white p-6 rounded-2xl border">
                   <div className="flex justify-between items-center mb-4">
                     <div>
-                      <h3 className="text-lg font-bold">Son Harcamalar</h3>
-                      <p className="text-xs text-slate-500">Apartman bütçesinden yapılan en son harcamalar</p>
+                      <h3 className="text-lg font-bold">Son Harcamalar ({selectedYear})</h3>
+                      <p className="text-xs text-slate-500">Seçili yıl bütçesinden yapılan en son harcamalar</p>
                     </div>
-                    {data.expenses.length > 5 && (
+                    {yearExpenses.length > 5 && (
                       <button onClick={() => setShowAllExpensesModal(true)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition">
-                        <Eye className="w-4 h-4 text-emerald-600" /> Tüm Harcamaları Gör ({data.expenses.length})
+                        <Eye className="w-4 h-4 text-emerald-600" /> Tüm Harcamaları Gör ({yearExpenses.length})
                       </button>
                     )}
                   </div>
-                  {data.expenses.length === 0 ? (
-                    <p className="text-xs text-slate-400">Henüz harcama kaydı bulunmuyor.</p>
+                  {yearExpenses.length === 0 ? (
+                    <p className="text-xs text-slate-400">{selectedYear} yılı için harcama kaydı bulunmuyor.</p>
                   ) : (
                     <table className="w-full text-left text-sm">
                       <thead>
@@ -2183,8 +2332,9 @@ export default function App() {
       </main>
 
       <footer className="bg-white border-t py-4 mt-8">
-        <div className="max-w-7xl mx-auto px-4 text-center text-xs text-slate-500">© 2026 Çağ Trio Apartmanı C Blok</div>
+        <div className="max-w-7xl mx-auto px-4 text-center text-xs text-slate-500">© {Math.max(2026, currentYear)} Çağ Trio Apartmanı C Blok</div>
       </footer>
     </div>
   );
 }
+
